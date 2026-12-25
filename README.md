@@ -19,9 +19,9 @@
 ## Features
 
 - **Automatic Wrong-Layout Correction** — typing `ghbdtn` followed by `Space` automatically turns into **привет** (and vice versa).
-- **Offline Typo Correction** — fast local Rust engine with bilingual dictionaries (`en`, `ru`, and exceptions) requiring zero cloud access or external APIs.
+- **Offline Typo Correction** — a small Rust spelling model ranks edits using bilingual dictionaries, letter pairs and common typing errors. Both input adapters load it in-process.
 - **Smart Shift Gestures** — tap `Shift` to switch layouts, double-tap `Shift` to convert the selected text or last typed word, press both `Shift` keys to pause/resume auto-switching.
-- **Wayland & IBus Integration** — native Wayland input-method daemon (`method.c`) plus an IBus adapter (`ibus_engine.py`) for XWayland/GTK/Electron apps.
+- **Wayland & IBus Integration** — native Wayland input-method daemon (`method.c`) plus an IBus adapter (`ibus-native.c`) for XWayland/GTK/Electron apps.
 - **GTK4 Settings Window** — visual preferences editor (`cajlatland-switcher`), live input test box, and per-application exclusion toggles.
 - **Built-in Safety** — password fields, terminals, and password managers are automatically protected from unintended replacement.
 
@@ -48,7 +48,7 @@ cd cajlatland-switcher
 
 The installer will:
 1. Install required dependencies via `pacman`: `rust`, `gcc`, `pkgconf`, `wayland`, `glib2`, `gtk4`, `python-gobject`, `ibus`, `hunspell-ru`, `hunspell-en_us`, `xorg-xwayland` (pass `--no-packages` to skip `pacman`).
-2. Copy files to `~/.local/share/cajlatland-switcher/` and build the Rust release binary + Wayland helper cleanly offline.
+2. Copy files to `~/.local/share/cajlatland-switcher/` and build the Rust release library, CLI and both native input adapters cleanly offline.
 3. Install the `cajlatland-switcher` command (`~/.local/bin/cajlatland-switcher`), desktop entry, icon, systemd user units, and Hyprland Shift module (`~/.config/hypr/modules/switcher-shift.lua`).
 
 ### Connect to Your Hyprland Config

@@ -1,12 +1,57 @@
+-- Universal Hyprland input bridge & Shift gestures for Cajlatland Switcher.
+-- Uses a non-blocking Unix datagram socket so Hyprland can never stall even
+-- if the switcher daemon is stopped or restarting.
+local runtime = os.getenv("XDG_RUNTIME_DIR")
+local sock = runtime and (runtime .. "/cajlatland-switcher.sock") or nil
+local bridge = nil
+
+do
+    local cache = os.getenv("XDG_CACHE_HOME") or ((os.getenv("HOME") or "") .. "/.cache")
+    local so = cache .. "/cajlatland-switcher/build/wayland/libswitcher_lua.so"
+    local loader = package and package.loadlib and package.loadlib(so, "luaopen_switcher_bridge")
+    if loader then
+        local ok, mod = pcall(loader)
+        if ok and type(mod) == "table" and type(mod.send) == "function" then
+            bridge = mod
+        end
+    end
+end
+
+local function emit(payload)
+    if bridge and sock then
+        bridge.send(sock, payload)
+        return true
+    end
+    return false
+end
+
+local function send_gesture(event)
+    if emit(event) then return end
+    if not runtime then return end
+    local pipe = io.open(runtime .. "/cajlatland-switcher.shift", "r+")
+    if pipe then pipe:write(event); pipe:close() end
+end
+
+-- Forward all compositor keyboard events (xkb_keycode, time_ms, state) and
+-- focus changes to the daemon over the non-blocking datagram socket.
+if bridge and sock then
+    hl.on("input.keyboard.key", function(xkb_code, time_ms, state)
+        local mods = 0
+        if hl.is_key_down("Shift_L") or hl.is_key_down("Shift_R") then mods = mods + 1 end
+        if hl.is_key_down("Control_L") or hl.is_key_down("Control_R") then mods = mods + 2 end
+        if hl.is_key_down("Alt_L") or hl.is_key_down("Alt_R") or hl.is_key_down("ISO_Level3_Shift") then mods = mods + 4 end
+        if hl.is_key_down("Super_L") or hl.is_key_down("Super_R") then mods = mods + 8 end
+        bridge.send(sock, string.format("K %d %d %d %d", xkb_code, state, mods, time_ms))
+    end)
+    hl.on("window.active", function()
+        bridge.send(sock, "F")
+    end)
+end
+
 -- Release bindings for a modifier alone are cancelled by Hyprland when it
 -- participates in a shortcut. Both bindings let the original key through.
 local pending, generation = nil, 0
 local presses = {}
-local function command(signal)
-    local units = "cajlatland-switcher.service"
-    if signal == "USR1" then units = units .. " cajlatland-switcher-ibus.service" end
-    hl.exec_cmd("systemctl --user kill --kill-whom=main --signal=" .. signal .. " " .. units)
-end
 for _, side in ipairs({"L", "R"}) do
     local key = "Shift_" .. side
     local opposite = side == "L" and "Shift_R" or "Shift_L"
@@ -17,7 +62,7 @@ for _, side in ipairs({"L", "R"}) do
         if hl.is_key_down(opposite) then
             presses = {}
             pending = nil
-            command("USR2")
+            send_gesture("p")
         else
             hl.timer(function()
                 if presses[key] == token then presses[key] = nil end
@@ -29,16 +74,9 @@ for _, side in ipairs({"L", "R"}) do
         presses[key] = nil
         if pending then
             pending = nil
-            command("USR1")
+            send_gesture("d")
         else
-            local runtime = os.getenv("XDG_RUNTIME_DIR")
-            -- r+ avoids blocking the compositor if the service has stopped.
-            -- Check existence first: io.open("r+") never creates the FIFO.
-            local pipe = runtime and io.open(runtime .. "/cajlatland-switcher.shift", "r+")
-            if pipe then
-                pipe:write("s")
-                pipe:close()
-            end
+            send_gesture("s")
             local ticket = {}
             pending = ticket
             hl.timer(function()

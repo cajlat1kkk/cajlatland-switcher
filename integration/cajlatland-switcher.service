@@ -1,9 +1,11 @@
 [Unit]
-Wants=cajlatland-switcher-ibus.service
-Description=Cajlatland Switcher input method
+Description=Cajlatland Switcher universal input daemon
 PartOf=graphical-session.target
 After=graphical-session-pre.target
 
 [Service]
 ExecStart=%h/.local/bin/cajlatland-switcher daemon
+UMask=0077
+Restart=on-failure
+RestartSec=2
 LimitCORE=0
