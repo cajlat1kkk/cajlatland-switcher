@@ -135,7 +135,10 @@ fn is_protected_token(token: &str) -> bool {
     if token.is_empty() || token.chars().count() > 128 {
         return true;
     }
-    let lower_ascii_www = token.len() >= 4 && token[..4].eq_ignore_ascii_case("www.");
+    let lower_ascii_www = token
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"www."));
     if token.contains("://")
         || lower_ascii_www
         || token.contains([

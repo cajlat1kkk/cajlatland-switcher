@@ -19,6 +19,13 @@ typedef struct {
     gboolean enabled, layout, typos, single, twice, chord;
 } Settings;
 typedef struct {
+    char rules[64];
+    char model[64];
+    char layout[128];
+    char variant[128];
+    char options[128];
+} XkbRules;
+typedef struct {
     gboolean active;
     char orig[256];
     char repl[512];
@@ -33,8 +40,11 @@ Settings settings(void);
 gboolean current_focus(Focus *out, gboolean native_only, gboolean allow_terminal);
 gboolean same_focus(const Focus *expected, gboolean native_only);
 void keyboard_group(const char *target);
+int keyboard_group_sync(const char *target);
+int keyboard_group_force(const char *target);
 gboolean previous_russian(void);
 gboolean query_keyboard_state(int *layout_idx, gboolean *caps_lock);
+gboolean query_xkb_rules(XkbRules *out, int *layout_idx, gboolean *caps_lock);
 int connect_hypr_events(void);
 int dgram_socket(const char *name);
 const char *text_group(const char *text);

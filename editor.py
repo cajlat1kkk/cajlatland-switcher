@@ -18,6 +18,7 @@ import excluded
 
 UNIT = "cajlatland-switcher.service"
 REPO = "https://github.com/cajlat1kkk/cajlatland-switcher"
+CAJLATLAND_REPO = "https://github.com/cajlat1kkk/cajlatland"
 CONFIG_PATH = (
     Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
     / "cajlatland-switcher"
@@ -27,6 +28,11 @@ STATE_DB = (
     Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
     / "cajlatland-switcher"
     / "exceptions.sqlite3"
+)
+SHELL_SETTINGS = (
+    Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+    / "quickshell"
+    / "settings.json"
 )
 ENGINE_BIN = (
     Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
@@ -42,6 +48,358 @@ try:
         VERSION = tomllib.load(manifest)["package"]["version"]
 except FileNotFoundError:
     VERSION = "0.1.0"
+
+LANGUAGES = [
+    ("en", "EN", "English"),
+    ("ru", "RU", "Русский"),
+    ("fr", "FR", "Français"),
+    ("de", "DE", "Deutsch"),
+    ("es", "ES", "Español"),
+]
+SUPPORTED_LANGS = {code for code, _, _ in LANGUAGES}
+
+STRINGS = {
+    "en": {
+        "about_tip": "About",
+        "about_comments": "Offline layout auto-switching (US ↔ Cyrillic) and careful typo correction for Hyprland with a full wordform lexicon and n-gram model.",
+        "hero_sub": "Universal Hyprland input · US ↔ RU · 1.6M wordforms",
+        "status_on": "● Active",
+        "status_paused": "● Paused",
+        "status_off": "● Off",
+        "pause": "Pause",
+        "resume": "Resume",
+        "master_tip": "Enable or stop the service",
+        "toast_enabled": "Auto-switching enabled",
+        "toast_stopped": "Service stopped",
+        "toast_resumed": "Auto-switching resumed",
+        "toast_paused": "Auto-switching paused",
+        "toast_pause_err": "Could not update pause state",
+        "play_title": "Input test",
+        "play_sub": "Type a word in the wrong layout and press Space — or click a sample below.",
+        "clear": "Clear",
+        "gestures_title": "Controls and quick undo",
+        "g_switch_t": "Switch layout",
+        "g_switch_s": "Short tap without holding",
+        "g_double_t": "Undo or convert",
+        "g_double_s": "Undoes replacement, or converts the last word / selection",
+        "g_pause_t": "Pause auto-switching",
+        "g_pause_s": "Temporarily pauses automatic replacements",
+        "g_undo_t": "Undo + self-learning",
+        "g_undo_s": "1st undo ignores for session, 2nd ignores permanently",
+        "tab_overview": "Overview",
+        "tab_settings": "Settings",
+        "tab_exceptions": "Exceptions",
+        "corr_title": "Auto-correction",
+        "corr_desc": "The offline model checks both layouts when a word ends with Space.",
+        "gest_title": "Shift gestures",
+        "gest_desc": "Holding Shift for uppercase letters and shortcuts works normally.",
+        "opt_layout_t": "Fix keyboard layout",
+        "opt_layout_s": "US ↔ Cyrillic auto-switching with wordforms, n-grams and short-word lookback",
+        "opt_typos_t": "Fix typos",
+        "opt_typos_s": "Careful correction of obvious typos without breaking inflections or slang",
+        "opt_single_t": "Single Shift — switch layout",
+        "opt_single_s": "Instant layout toggle on a short tap",
+        "opt_double_t": "Double Shift — undo and convert",
+        "opt_double_s": "Undoes auto-replacement or converts the last word / selection",
+        "opt_chord_t": "Both Shifts — pause auto-switching",
+        "opt_chord_s": "Press left and right Shift together",
+        "learn_title": "Self-learning",
+        "learn_desc": "Undone words are stored locally as HMAC hashes (plain text is never saved).",
+        "learn_row": "Learned exceptions",
+        "reset": "Reset",
+        "learn_empty": "List is empty — undone words will appear here automatically",
+        "learn_counts": "Permanent words: {perm}  ·  Watching (1 undo): {pend}",
+        "reset_heading": "Reset learned exceptions?",
+        "reset_body": "All words learned after undoing auto-switching will be checked by the engine again.",
+        "cancel": "Cancel",
+        "toast_reset_ok": "Learned exceptions cleared",
+        "toast_reset_err": "Could not clear learning database",
+        "search_ph": "Search apps or type a Hyprland window class…",
+        "exc_count": "Excluded: {n}",
+        "exc_hint": "Turning a switch on disables auto-correction in that app. Changes apply immediately.",
+        "exc_read_err": "Could not read exclusion list",
+        "add_custom_t": "Add “{term}”",
+        "add_custom_s": "Custom Hyprland window class",
+        "add": "Add",
+        "toast_added": "Added to exclusions: {val}",
+        "toast_add_err": "Could not save exclusion",
+        "running_badge": "Running",
+        "locked_tip": "Protected by built-in rule (terminal or password manager)",
+        "toast_save_err": "Could not save {name}",
+    },
+    "ru": {
+        "about_tip": "О программе",
+        "about_comments": "Локальное автопереключение раскладки (US ↔ ЙЦУКЕН) и осторожное исправление опечаток для Hyprland с полным словарём словоформ и n-граммами.",
+        "hero_sub": "Универсальный ввод Hyprland · US ↔ RU · 1,6 млн словоформ",
+        "status_on": "● Активен",
+        "status_paused": "● На паузе",
+        "status_off": "● Выключен",
+        "pause": "Пауза",
+        "resume": "Возобновить",
+        "master_tip": "Включить или остановить службу",
+        "toast_enabled": "Автопереключение включено",
+        "toast_stopped": "Служба остановлена",
+        "toast_resumed": "Автопереключение возобновлено",
+        "toast_paused": "Автопереключение на паузе",
+        "toast_pause_err": "Не удалось изменить состояние паузы",
+        "play_title": "Проверка ввода",
+        "play_sub": "Введите слово в чужой раскладке и нажмите Пробел — или кликните пример ниже.",
+        "clear": "Очистить",
+        "gestures_title": "Управление и быстрая отмена",
+        "g_switch_t": "Сменить раскладку",
+        "g_switch_s": "Короткое нажатие без удержания",
+        "g_double_t": "Откат или перевод",
+        "g_double_s": "Отменяет замену, либо переводит слово / выделение",
+        "g_pause_t": "Пауза автопереключения",
+        "g_pause_s": "Временно отключает автоматическую замену",
+        "g_undo_t": "Отмена + самообучение",
+        "g_undo_s": "1-я отмена — на сессию, 2-я — навсегда в исключения",
+        "tab_overview": "Обзор",
+        "tab_settings": "Настройки",
+        "tab_exceptions": "Исключения",
+        "corr_title": "Автокоррекция",
+        "corr_desc": "Локальная модель проверяет обе раскладки по завершению слова пробелом.",
+        "gest_title": "Жесты Shift",
+        "gest_desc": "Обычное удержание Shift для заглавных букв и сочетаний клавиш не меняется.",
+        "opt_layout_t": "Исправлять раскладку",
+        "opt_layout_s": "Автопереключение US ↔ ЙЦУКЕН со словоформами, n-граммами и откатом коротких слов",
+        "opt_typos_t": "Исправлять опечатки",
+        "opt_typos_s": "Осторожная коррекция очевидных опечаток без порчи падежей и сленга",
+        "opt_single_t": "Один Shift — смена раскладки",
+        "opt_single_s": "Мгновенное переключение раскладки коротким нажатием",
+        "opt_double_t": "Двойной Shift — откат и перевод",
+        "opt_double_s": "Отменяет автозамену или переводит последнее слово / выделенный текст",
+        "opt_chord_t": "Оба Shift — пауза автопереключения",
+        "opt_chord_s": "Одновременное нажатие левого и правого Shift",
+        "learn_title": "Самообучение",
+        "learn_desc": "Отменённые слова хранятся локально в виде HMAC-хешей (открытый текст не сохраняется).",
+        "learn_row": "Запомненные исключения",
+        "reset": "Сбросить",
+        "learn_empty": "Список пуст — отменённые слова появятся здесь автоматически",
+        "learn_counts": "Постоянных слов: {perm}  ·  Наблюдается (1 отмена): {pend}",
+        "reset_heading": "Сбросить обученные исключения?",
+        "reset_body": "Все слова, запомненные после отмен автопереключения, снова начнут проверяться движком.",
+        "cancel": "Отмена",
+        "toast_reset_ok": "Обученные исключения сброшены",
+        "toast_reset_err": "Не удалось очистить базу обучения",
+        "search_ph": "Поиск приложения или ввод класса окна Hyprland…",
+        "exc_count": "Исключено: {n}",
+        "exc_hint": "Включённый переключатель отключает автокоррекцию в приложении. Изменения применяются сразу.",
+        "exc_read_err": "Не удалось прочитать список исключений",
+        "add_custom_t": "Добавить «{term}»",
+        "add_custom_s": "Пользовательский класс окна Hyprland",
+        "add": "Добавить",
+        "toast_added": "Добавлено в исключения: {val}",
+        "toast_add_err": "Не удалось сохранить исключение",
+        "running_badge": "Открыто",
+        "locked_tip": "Защищено системным правилом (терминал или менеджер паролей)",
+        "toast_save_err": "Не удалось сохранить {name}",
+    },
+    "fr": {
+        "about_tip": "À propos",
+        "about_comments": "Changement automatique hors ligne (US ↔ Cyrillique) et correction prudente des fautes de frappe pour Hyprland avec lexique complet et n-grammes.",
+        "hero_sub": "Saisie universelle Hyprland · US ↔ RU · 1,6 M formes",
+        "status_on": "● Actif",
+        "status_paused": "● En pause",
+        "status_off": "● Désactivé",
+        "pause": "Pause",
+        "resume": "Reprendre",
+        "master_tip": "Activer ou arrêter le service",
+        "toast_enabled": "Changement automatique activé",
+        "toast_stopped": "Service arrêté",
+        "toast_resumed": "Changement automatique repris",
+        "toast_paused": "Changement automatique en pause",
+        "toast_pause_err": "Impossible de modifier l'état de pause",
+        "play_title": "Test de saisie",
+        "play_sub": "Tapez un mot dans la mauvaise disposition puis Espace — ou cliquez sur un exemple.",
+        "clear": "Effacer",
+        "gestures_title": "Contrôles et annulation rapide",
+        "g_switch_t": "Changer de disposition",
+        "g_switch_s": "Appui court sans maintenir",
+        "g_double_t": "Annuler ou convertir",
+        "g_double_s": "Annule le remplacement ou convertit le dernier mot / la sélection",
+        "g_pause_t": "Mettre en pause",
+        "g_pause_s": "Suspend temporairement le remplacement automatique",
+        "g_undo_t": "Annulation + apprentissage",
+        "g_undo_s": "1re annulation : session ; 2e : ignoré définitivement",
+        "tab_overview": "Aperçu",
+        "tab_settings": "Paramètres",
+        "tab_exceptions": "Exceptions",
+        "corr_title": "Correction automatique",
+        "corr_desc": "Le modèle hors ligne vérifie les deux dispositions dès qu'un mot se termine par Espace.",
+        "gest_title": "Gestes Maj",
+        "gest_desc": "Maintenir Maj pour les majuscules et raccourcis reste inchangé.",
+        "opt_layout_t": "Corriger la disposition",
+        "opt_layout_s": "Conversion US ↔ Cyrillique avec formes fléchies, n-grammes et retour sur mots courts",
+        "opt_typos_t": "Corriger les fautes de frappe",
+        "opt_typos_s": "Correction prudente des fautes évidentes sans casser les flexions ni l'argot",
+        "opt_single_t": "Un Maj — changer de disposition",
+        "opt_single_s": "Basculement instantané sur un appui court",
+        "opt_double_t": "Double Maj — annuler et convertir",
+        "opt_double_s": "Annule le remplacement ou convertit le dernier mot / la sélection",
+        "opt_chord_t": "Deux Maj — mettre en pause",
+        "opt_chord_s": "Appui simultané sur Maj gauche et Maj droit",
+        "learn_title": "Auto-apprentissage",
+        "learn_desc": "Les mots annulés sont enregistrés localement en empreintes HMAC (aucun texte en clair).",
+        "learn_row": "Exceptions apprises",
+        "reset": "Réinitialiser",
+        "learn_empty": "Liste vide — les mots annulés apparaîtront ici automatiquement",
+        "learn_counts": "Mots permanents : {perm}  ·  En observation (1 annulation) : {pend}",
+        "reset_heading": "Réinitialiser les exceptions apprises ?",
+        "reset_body": "Tous les mots mémorisés après annulation seront de nouveau vérifiés par le moteur.",
+        "cancel": "Annuler",
+        "toast_reset_ok": "Exceptions apprises effacées",
+        "toast_reset_err": "Impossible de vider la base d'apprentissage",
+        "search_ph": "Rechercher une application ou une classe Hyprland…",
+        "exc_count": "Exclues : {n}",
+        "exc_hint": "Activer un interrupteur désactive la correction dans cette application. Effet immédiat.",
+        "exc_read_err": "Impossible de lire la liste d'exclusions",
+        "add_custom_t": "Ajouter « {term} »",
+        "add_custom_s": "Classe de fenêtre Hyprland personnalisée",
+        "add": "Ajouter",
+        "toast_added": "Ajouté aux exclusions : {val}",
+        "toast_add_err": "Impossible d'enregistrer l'exclusion",
+        "running_badge": "Ouvert",
+        "locked_tip": "Protégé par règle système (terminal ou gestionnaire de mots de passe)",
+        "toast_save_err": "Impossible d'enregistrer {name}",
+    },
+    "de": {
+        "about_tip": "Über",
+        "about_comments": "Lokaler automatischer Layoutwechsel (US ↔ Kyrillisch) und behutsame Tippfehlerkorrektur für Hyprland mit Wortformen-Lexikon und N-Grammen.",
+        "hero_sub": "Universelle Hyprland-Eingabe · US ↔ RU · 1,6 Mio. Wortformen",
+        "status_on": "● Aktiv",
+        "status_paused": "● Pausiert",
+        "status_off": "● Aus",
+        "pause": "Pause",
+        "resume": "Fortsetzen",
+        "master_tip": "Dienst aktivieren oder stoppen",
+        "toast_enabled": "Automatisches Umschalten aktiviert",
+        "toast_stopped": "Dienst gestoppt",
+        "toast_resumed": "Automatisches Umschalten fortgesetzt",
+        "toast_paused": "Automatisches Umschalten pausiert",
+        "toast_pause_err": "Pausenstatus konnte nicht geändert werden",
+        "play_title": "Eingabetest",
+        "play_sub": "Tippe ein Wort im falschen Layout und drücke die Leertaste — oder wähle ein Beispiel.",
+        "clear": "Leeren",
+        "gestures_title": "Steuerung und schnelles Rückgängigmachen",
+        "g_switch_t": "Layout wechseln",
+        "g_switch_s": "Kurzer Tipp ohne Halten",
+        "g_double_t": "Rückgängig oder umwandeln",
+        "g_double_s": "Macht Ersetzung rückgängig oder wandelt das letzte Wort / die Auswahl um",
+        "g_pause_t": "Automatik pausieren",
+        "g_pause_s": "Pausiert automatische Ersetzungen vorübergehend",
+        "g_undo_t": "Rückgängig + Lernen",
+        "g_undo_s": "1. Rückgängig: Sitzung · 2. Rückgängig: dauerhaft ignoriert",
+        "tab_overview": "Übersicht",
+        "tab_settings": "Einstellungen",
+        "tab_exceptions": "Ausnahmen",
+        "corr_title": "Autokorrektur",
+        "corr_desc": "Das Offline-Modell prüft beide Layouts, sobald ein Wort mit der Leertaste endet.",
+        "gest_title": "Umschalttasten-Gesten",
+        "gest_desc": "Halten der Umschalttaste für Großbuchstaben und Kürzel bleibt unverändert.",
+        "opt_layout_t": "Tastaturlayout korrigieren",
+        "opt_layout_s": "US ↔ Kyrillisch mit Wortformen, N-Grammen und Kurzwort-Rückblick",
+        "opt_typos_t": "Tippfehler korrigieren",
+        "opt_typos_s": "Behutsame Korrektur eindeutiger Tippfehler ohne Beugungen oder Slang zu zerstören",
+        "opt_single_t": "Einmal Umschalt — Layout wechseln",
+        "opt_single_s": "Sofortiger Layoutwechsel durch kurzes Antippen",
+        "opt_double_t": "Doppel-Umschalt — rückgängig & umwandeln",
+        "opt_double_s": "Macht Ersetzung rückgängig oder wandelt das letzte Wort / die Auswahl um",
+        "opt_chord_t": "Beide Umschalt — Automatik pausieren",
+        "opt_chord_s": "Linke und rechte Umschalttaste gleichzeitig drücken",
+        "learn_title": "Selbstlernen",
+        "learn_desc": "Rückgängig gemachte Wörter werden lokal als HMAC-Hashes gespeichert (kein Klartext).",
+        "learn_row": "Gelernte Ausnahmen",
+        "reset": "Zurücksetzen",
+        "learn_empty": "Liste ist leer — rückgängig gemachte Wörter erscheinen hier automatisch",
+        "learn_counts": "Dauerhafte Wörter: {perm}  ·  Beobachtet (1× rückgängig): {pend}",
+        "reset_heading": "Gelernte Ausnahmen zurücksetzen?",
+        "reset_body": "Alle nach dem Rückgängigmachen gelernten Wörter werden wieder geprüft.",
+        "cancel": "Abbrechen",
+        "toast_reset_ok": "Gelernte Ausnahmen gelöscht",
+        "toast_reset_err": "Lerndatenbank konnte nicht geleert werden",
+        "search_ph": "App suchen oder Hyprland-Fensterklasse eingeben…",
+        "exc_count": "Ausgenommen: {n}",
+        "exc_hint": "Ein aktivierter Schalter deaktiviert die Autokorrektur in dieser App sofort.",
+        "exc_read_err": "Ausnahmeliste konnte nicht gelesen werden",
+        "add_custom_t": "„{term}“ hinzufügen",
+        "add_custom_s": "Benutzerdefinierte Hyprland-Fensterklasse",
+        "add": "Hinzufügen",
+        "toast_added": "Zu Ausnahmen hinzugefügt: {val}",
+        "toast_add_err": "Ausnahme konnte nicht gespeichert werden",
+        "running_badge": "Läuft",
+        "locked_tip": "Durch Systemregel geschützt (Terminal oder Passwortmanager)",
+        "toast_save_err": "{name} konnte nicht gespeichert werden",
+    },
+    "es": {
+        "about_tip": "Acerca de",
+        "about_comments": "Cambio automático sin conexión (US ↔ Cirílico) y corrección cuidadosa de erratas para Hyprland con léxico completo y modelo de n-gramas.",
+        "hero_sub": "Entrada universal Hyprland · US ↔ RU · 1,6 M formas",
+        "status_on": "● Activo",
+        "status_paused": "● En pausa",
+        "status_off": "● Desactivado",
+        "pause": "Pausa",
+        "resume": "Reanudar",
+        "master_tip": "Activar o detener el servicio",
+        "toast_enabled": "Cambio automático activado",
+        "toast_stopped": "Servicio detenido",
+        "toast_resumed": "Cambio automático reanudado",
+        "toast_paused": "Cambio automático en pausa",
+        "toast_pause_err": "No se pudo cambiar el estado de pausa",
+        "play_title": "Prueba de entrada",
+        "play_sub": "Escribe una palabra con la distribución equivocada y pulsa Espacio — o elige un ejemplo.",
+        "clear": "Limpiar",
+        "gestures_title": "Controles y deshacer rápido",
+        "g_switch_t": "Cambiar distribución",
+        "g_switch_s": "Toque corto sin mantener pulsado",
+        "g_double_t": "Deshacer o convertir",
+        "g_double_s": "Deshace el reemplazo o convierte la última palabra / selección",
+        "g_pause_t": "Pausar cambio automático",
+        "g_pause_s": "Pausa temporalmente las sustituciones automáticas",
+        "g_undo_t": "Deshacer + aprendizaje",
+        "g_undo_s": "1.er deshacer: sesión · 2.º: ignorado permanentemente",
+        "tab_overview": "Resumen",
+        "tab_settings": "Ajustes",
+        "tab_exceptions": "Excepciones",
+        "corr_title": "Autocorrección",
+        "corr_desc": "El modelo local comprueba ambas distribuciones al terminar una palabra con Espacio.",
+        "gest_title": "Gestos con Mayús",
+        "gest_desc": "Mantener Mayús para mayúsculas y atajos sigue funcionando igual.",
+        "opt_layout_t": "Corregir distribución",
+        "opt_layout_s": "Cambio US ↔ Cirílico con formas flexivas, n-gramas y revisión de palabras cortas",
+        "opt_typos_t": "Corregir erratas",
+        "opt_typos_s": "Corrección cuidadosa de erratas obvias sin alterar flexiones ni jerga",
+        "opt_single_t": "Un Mayús — cambiar distribución",
+        "opt_single_s": "Cambio instantáneo con un toque corto",
+        "opt_double_t": "Doble Mayús — deshacer y convertir",
+        "opt_double_s": "Deshace la sustitución o convierte la última palabra / selección",
+        "opt_chord_t": "Ambos Mayús — pausar cambio automático",
+        "opt_chord_s": "Pulsar Mayús izquierdo y derecho a la vez",
+        "learn_title": "Autoaprendizaje",
+        "learn_desc": "Las palabras deshechas se guardan localmente como hashes HMAC (nunca texto plano).",
+        "learn_row": "Excepciones aprendidas",
+        "reset": "Restablecer",
+        "learn_empty": "Lista vacía — las palabras deshechas aparecerán aquí automáticamente",
+        "learn_counts": "Palabras permanentes: {perm}  ·  En observación (1 deshacer): {pend}",
+        "reset_heading": "¿Restablecer las excepciones aprendidas?",
+        "reset_body": "Todas las palabras aprendidas tras deshacer volverán a comprobarse.",
+        "cancel": "Cancelar",
+        "toast_reset_ok": "Excepciones aprendidas borradas",
+        "toast_reset_err": "No se pudo limpiar la base de aprendizaje",
+        "search_ph": "Buscar aplicación o escribir clase de ventana Hyprland…",
+        "exc_count": "Excluidas: {n}",
+        "exc_hint": "Activar el interruptor desactiva la autocorrección en esa aplicación al instante.",
+        "exc_read_err": "No se pudo leer la lista de exclusiones",
+        "add_custom_t": "Añadir «{term}»",
+        "add_custom_s": "Clase de ventana Hyprland personalizada",
+        "add": "Añadir",
+        "toast_added": "Añadido a exclusiones: {val}",
+        "toast_add_err": "No se pudo guardar la exclusión",
+        "running_badge": "Abierta",
+        "locked_tip": "Protegido por regla del sistema (terminal o gestor de contraseñas)",
+        "toast_save_err": "No se pudo guardar {name}",
+    },
+}
 
 
 CSS = b"""
@@ -164,6 +522,21 @@ CSS = b"""
 """
 
 
+def detect_language():
+    try:
+        data = json.loads(SHELL_SETTINGS.read_text(encoding="utf-8"))
+        lang = str(data.get("language", "")).strip().lower()[:2]
+        if lang in SUPPORTED_LANGS:
+            return lang
+    except (OSError, ValueError):
+        pass
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(var, "").strip().lower()[:2]
+        if val in SUPPORTED_LANGS:
+            return val
+    return "en"
+
+
 def preferences():
     cfg = configparser.ConfigParser()
     keys = ("enabled", "layout", "typos", "single", "double", "chord")
@@ -178,17 +551,9 @@ def save_preferences(values):
     cfg = configparser.ConfigParser()
     cfg["Switcher"] = {k: str(v).lower() for k, v in values.items()}
     CONFIG_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG_PATH.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile(mode="w", dir=CONFIG_PATH.parent, delete=False, encoding="utf-8") as f:
         cfg.write(f, space_around_delimiters=False)
     os.replace(f.name, CONFIG_PATH)
-
-
-def service_active():
-    return subprocess.run(
-        ["systemctl", "--user", "is-active", "--quiet", UNIT],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode == 0
 
 
 def pause_file():
@@ -230,9 +595,13 @@ def clear_learned():
         return
     with sqlite3.connect(STATE_DB) as conn:
         for table in ("ignored", "rejections"):
-            conn.execute(f"DELETE FROM {table}" if conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone() else "SELECT 1")
+            conn.execute(
+                f"DELETE FROM {table}"
+                if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                ).fetchone()
+                else "SELECT 1"
+            )
 
 
 def preview_engine(sample):
@@ -263,6 +632,8 @@ def build_window(app):
         return
 
     values = preferences()
+    lang = detect_language()
+    tr = STRINGS.get(lang, STRINGS["en"])
 
     css = Gtk.CssProvider()
     css.load_from_data(CSS)
@@ -294,7 +665,7 @@ def build_window(app):
 
     about_btn = Gtk.Button(
         icon_name="help-about-symbolic",
-        tooltip_text="О программе",
+        tooltip_text=tr["about_tip"],
     )
     header.pack_end(about_btn)
     toolbar_view.add_top_bar(header)
@@ -306,14 +677,12 @@ def build_window(app):
             application_icon="cajlatland-switcher",
             developer_name="cajlat1kk",
             version=VERSION,
-            comments=(
-                "Локальное автопереключение раскладки (US ↔ ЙЦУКЕН) и осторожное "
-                "исправление опечаток для Hyprland с полным словарём словоформ и n-граммами."
-            ),
+            comments=tr["about_comments"],
             website=REPO,
             issue_url=REPO + "/issues",
             license_type=Gtk.License.MIT_X11,
         )
+        dlg.add_link("Cajlatland", CAJLATLAND_REPO)
         dlg.add_link("GitHub · @cajlat1kkk", "https://github.com/cajlat1kkk")
         dlg.add_link("Telegram · @IlyShalaev", "https://t.me/IlyShalaev")
         dlg.add_link("VK · ilyshalaev", "https://vk.ru/ilyshalaev")
@@ -322,7 +691,7 @@ def build_window(app):
     about_btn.connect("clicked", open_about)
 
     # ═══════════════════════════════════════════════════════════════════════
-    # TAB 1: ОБЗОР
+    # TAB 1: OVERVIEW
     # ═══════════════════════════════════════════════════════════════════════
     overview_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
     overview_clamp = Adw.Clamp(
@@ -346,12 +715,12 @@ def build_window(app):
     hero_text.set_valign(Gtk.Align.CENTER)
     title_row = Gtk.Box(spacing=10)
     title_row.append(Gtk.Label(label="Cajlatland Switcher", xalign=0, css_classes=["hero-title"]))
-    status_pill = Gtk.Label(label="● Активен", css_classes=["status-pill"])
+    status_pill = Gtk.Label(label=tr["status_on"], css_classes=["status-pill"])
     status_pill.set_valign(Gtk.Align.CENTER)
     title_row.append(status_pill)
     hero_text.append(title_row)
     hero_sub = Gtk.Label(
-        label="Универсальный ввод Hyprland · US ↔ RU · 1,6 млн словоформ",
+        label=tr["hero_sub"],
         xalign=0,
         wrap=True,
         css_classes=["hero-sub"],
@@ -361,10 +730,10 @@ def build_window(app):
 
     hero_controls = Gtk.Box(spacing=10)
     hero_controls.set_valign(Gtk.Align.CENTER)
-    pause_btn = Gtk.Button(label="Пауза", css_classes=["pill"])
+    pause_btn = Gtk.Button(label=tr["pause"], css_classes=["pill"])
     pause_btn.set_valign(Gtk.Align.CENTER)
     master_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-    master_switch.set_tooltip_text("Включить или остановить службу")
+    master_switch.set_tooltip_text(tr["master_tip"])
     hero_controls.append(pause_btn)
     hero_controls.append(master_switch)
     hero_card.append(hero_controls)
@@ -384,7 +753,7 @@ def build_window(app):
             except OSError:
                 pass
         subprocess.Popen(["systemctl", "--user", "restart" if want else "stop", UNIT])
-        show_toast("Автопереключение включено" if want else "Служба остановлена")
+        show_toast(tr["toast_enabled"] if want else tr["toast_stopped"])
         GLib.timeout_add(350, lambda: (refresh_status(), False)[1])
 
     def on_pause_clicked(*_):
@@ -392,12 +761,12 @@ def build_window(app):
         try:
             if pf.exists():
                 pf.unlink()
-                show_toast("Автопереключение возобновлено")
+                show_toast(tr["toast_resumed"])
             else:
-                pf.write_text("1")
-                show_toast("Автопереключение на паузе")
+                pf.write_text("1", encoding="utf-8")
+                show_toast(tr["toast_paused"])
         except OSError:
-            show_toast("Не удалось изменить состояние паузы")
+            show_toast(tr["toast_pause_err"])
         refresh_status()
 
     master_switch.connect("notify::active", on_master_toggled)
@@ -407,17 +776,17 @@ def build_window(app):
     play_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, css_classes=["section-card"])
     play_header = Gtk.Box(spacing=8)
     play_title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-    play_title_box.append(Gtk.Label(label="Проверка ввода", xalign=0, css_classes=["heading"]))
+    play_title_box.append(Gtk.Label(label=tr["play_title"], xalign=0, css_classes=["heading"]))
     play_title_box.append(
         Gtk.Label(
-            label="Введите слово в чужой раскладке и нажмите Пробел — или кликните пример ниже.",
+            label=tr["play_sub"],
             xalign=0,
             wrap=True,
             css_classes=["dim-label", "caption"],
         )
     )
     play_header.append(play_title_box)
-    clear_btn = Gtk.Button(label="Очистить", css_classes=["flat"])
+    clear_btn = Gtk.Button(label=tr["clear"], css_classes=["flat"])
     clear_btn.set_valign(Gtk.Align.CENTER)
     play_header.append(clear_btn)
     play_card.append(play_header)
@@ -476,12 +845,12 @@ def build_window(app):
     overview_box.append(play_card)
 
     # Gestures & Undo cheatsheet group
-    gestures_group = Adw.PreferencesGroup(title="Управление и быстрая отмена")
+    gestures_group = Adw.PreferencesGroup(title=tr["gestures_title"])
     for title, subtitle, keys in (
-        ("Сменить раскладку", "Короткое нажатие без удержания", ["Shift"]),
-        ("Откат или перевод", "Отменяет замену, либо переводит слово / выделение", ["Shift ×2"]),
-        ("Пауза автопереключения", "Временно отключает автоматическую замену", ["L Shift", "R Shift"]),
-        ("Отмена + самообучение", "1-я отмена — на сессию, 2-я — навсегда в исключения", ["Esc", "Backspace ×2"]),
+        (tr["g_switch_t"], tr["g_switch_s"], ["Shift"]),
+        (tr["g_double_t"], tr["g_double_s"], ["Shift ×2"]),
+        (tr["g_pause_t"], tr["g_pause_s"], ["L Shift", "R Shift"]),
+        (tr["g_undo_t"], tr["g_undo_s"], ["Esc", "Backspace ×2"]),
     ):
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         key_box = Gtk.Box(spacing=6)
@@ -492,22 +861,16 @@ def build_window(app):
         gestures_group.add(row)
     overview_box.append(gestures_group)
 
-    p_overview = stack.add_titled(overview_scroll, "overview", "Обзор")
+    p_overview = stack.add_titled(overview_scroll, "overview", tr["tab_overview"])
     p_overview.set_icon_name("input-keyboard-symbolic")
 
     # ═══════════════════════════════════════════════════════════════════════
-    # TAB 2: НАСТРОЙКИ
+    # TAB 2: SETTINGS
     # ═══════════════════════════════════════════════════════════════════════
     settings_page = Adw.PreferencesPage()
 
-    corr_group = Adw.PreferencesGroup(
-        title="Автокоррекция",
-        description="Локальная модель проверяет обе раскладки по завершению слова пробелом.",
-    )
-    gest_group = Adw.PreferencesGroup(
-        title="Жесты Shift",
-        description="Обычное удержание Shift для заглавных букв и сочетаний клавиш не меняется.",
-    )
+    corr_group = Adw.PreferencesGroup(title=tr["corr_title"], description=tr["corr_desc"])
+    gest_group = Adw.PreferencesGroup(title=tr["gest_title"], description=tr["gest_desc"])
 
     def bind_switch(group, key, title, subtitle):
         row = Adw.SwitchRow(title=title, subtitle=subtitle, active=values[key])
@@ -520,44 +883,16 @@ def build_window(app):
         group.add(row)
         return row
 
-    bind_switch(
-        corr_group,
-        "layout",
-        "Исправлять раскладку",
-        "Автопереключение US ↔ ЙЦУКЕН со словоформами, n-граммами и откатом коротких слов",
-    )
-    bind_switch(
-        corr_group,
-        "typos",
-        "Исправлять опечатки",
-        "Осторожная коррекция очевидных опечаток без порчи падежей и сленга",
-    )
-    bind_switch(
-        gest_group,
-        "single",
-        "Один Shift — смена раскладки",
-        "Мгновенное переключение раскладки коротким нажатием",
-    )
-    bind_switch(
-        gest_group,
-        "double",
-        "Двойной Shift — откат и перевод",
-        "Отменяет автозамену или переводит последнее слово / выделенный текст",
-    )
-    bind_switch(
-        gest_group,
-        "chord",
-        "Оба Shift — пауза автопереключения",
-        "Одновременное нажатие левого и правого Shift",
-    )
+    bind_switch(corr_group, "layout", tr["opt_layout_t"], tr["opt_layout_s"])
+    bind_switch(corr_group, "typos", tr["opt_typos_t"], tr["opt_typos_s"])
+    bind_switch(gest_group, "single", tr["opt_single_t"], tr["opt_single_s"])
+    bind_switch(gest_group, "double", tr["opt_double_t"], tr["opt_double_s"])
+    bind_switch(gest_group, "chord", tr["opt_chord_t"], tr["opt_chord_s"])
 
-    learn_group = Adw.PreferencesGroup(
-        title="Самообучение",
-        description="Отменённые слова хранятся локально в виде HMAC-хешей (открытый текст не сохраняется).",
-    )
-    learn_row = Adw.ActionRow(title="Запомненные исключения")
+    learn_group = Adw.PreferencesGroup(title=tr["learn_title"], description=tr["learn_desc"])
+    learn_row = Adw.ActionRow(title=tr["learn_row"])
     reset_learn_btn = Gtk.Button(
-        label="Сбросить",
+        label=tr["reset"],
         css_classes=["destructive-action", "pill"],
         valign=Gtk.Align.CENTER,
     )
@@ -567,19 +902,16 @@ def build_window(app):
     def refresh_learned():
         perm, pend = learned_stats()
         if perm == 0 and pend == 0:
-            learn_row.set_subtitle("Список пуст — отменённые слова появятся здесь автоматически")
+            learn_row.set_subtitle(tr["learn_empty"])
             reset_learn_btn.set_sensitive(False)
         else:
-            learn_row.set_subtitle(f"Постоянных слов: {perm}  ·  Наблюдается (1 отмена): {pend}")
+            learn_row.set_subtitle(tr["learn_counts"].format(perm=perm, pend=pend))
             reset_learn_btn.set_sensitive(True)
 
     def on_reset_learned(*_):
-        dlg = Adw.AlertDialog(
-            heading="Сбросить обученные исключения?",
-            body="Все слова, запомненные после отмен автопереключения, снова начнут проверяться движком.",
-        )
-        dlg.add_response("cancel", "Отмена")
-        dlg.add_response("reset", "Сбросить")
+        dlg = Adw.AlertDialog(heading=tr["reset_heading"], body=tr["reset_body"])
+        dlg.add_response("cancel", tr["cancel"])
+        dlg.add_response("reset", tr["reset"])
         dlg.set_response_appearance("reset", Adw.ResponseAppearance.DESTRUCTIVE)
         dlg.set_default_response("cancel")
         dlg.set_close_response("cancel")
@@ -588,9 +920,9 @@ def build_window(app):
             if response == "reset":
                 try:
                     clear_learned()
-                    show_toast("Обученные исключения сброшены")
+                    show_toast(tr["toast_reset_ok"])
                 except sqlite3.Error:
-                    show_toast("Не удалось очистить базу обучения")
+                    show_toast(tr["toast_reset_err"])
                 refresh_learned()
 
         dlg.connect("response", on_resp)
@@ -603,11 +935,11 @@ def build_window(app):
     settings_page.add(gest_group)
     settings_page.add(learn_group)
 
-    p_settings = stack.add_titled(settings_page, "settings", "Настройки")
+    p_settings = stack.add_titled(settings_page, "settings", tr["tab_settings"])
     p_settings.set_icon_name("emblem-system-symbolic")
 
     # ═══════════════════════════════════════════════════════════════════════
-    # TAB 3: ИСКЛЮЧЕНИЯ
+    # TAB 3: EXCEPTIONS
     # ═══════════════════════════════════════════════════════════════════════
     exc_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
     exc_clamp = Adw.Clamp(
@@ -622,18 +954,15 @@ def build_window(app):
     exc_scroll.set_child(exc_clamp)
 
     search_bar = Gtk.Box(spacing=10)
-    search_entry = Gtk.SearchEntry(
-        placeholder_text="Поиск приложения или ввод класса окна Hyprland…",
-        hexpand=True,
-    )
-    exc_count_badge = Gtk.Label(label="Исключено: 0", css_classes=["count-badge"])
+    search_entry = Gtk.SearchEntry(placeholder_text=tr["search_ph"], hexpand=True)
+    exc_count_badge = Gtk.Label(label=tr["exc_count"].format(n=0), css_classes=["count-badge"])
     exc_count_badge.set_valign(Gtk.Align.CENTER)
     search_bar.append(search_entry)
     search_bar.append(exc_count_badge)
     exc_box.append(search_bar)
 
     exc_hint = Gtk.Label(
-        label="Включённый переключатель отключает автокоррекцию в приложении. Изменения применяются сразу.",
+        label=tr["exc_hint"],
         xalign=0,
         wrap=True,
         css_classes=["dim-label", "caption"],
@@ -665,7 +994,7 @@ def build_window(app):
             catalog[key] = item.get_display_name()
             if item.get_icon():
                 icons[key] = item.get_icon()
-        catalog.update(excluded.DEFAULTS)
+        catalog.update(excluded.default_labels(lang))
         try:
             clients = json.loads(subprocess.check_output(["hyprctl", "-j", "clients"], timeout=1))
             for w in clients:
@@ -683,10 +1012,10 @@ def build_window(app):
         try:
             items = excluded.load()
         except (OSError, ValueError):
-            show_toast("Не удалось прочитать список исключений")
+            show_toast(tr["exc_read_err"])
             return
         enabled_set = {k.casefold() for k in items}
-        exc_count_badge.set_text(f"Исключено: {len(enabled_set)}")
+        exc_count_badge.set_text(tr["exc_count"].format(n=len(enabled_set)))
 
         names = {**{k.casefold(): k for k in items}, **catalog}
         term = search_entry.get_text().strip().casefold()
@@ -697,7 +1026,6 @@ def build_window(app):
         ]
         custom_add = term and not any(c.isspace() for c in term) and term not in names
 
-        # Sort: excluded & running first, then alphabetical
         matches.sort(
             key=lambda pair: (
                 0 if pair[0] in enabled_set else (1 if pair[0] in running_classes else 2),
@@ -707,23 +1035,23 @@ def build_window(app):
 
         if custom_add:
             add_row = Adw.ActionRow(
-                title=f"Добавить «{term}»",
-                subtitle="Пользовательский класс окна Hyprland",
+                title=tr["add_custom_t"].format(term=term),
+                subtitle=tr["add_custom_s"],
                 activatable=True,
             )
             add_row.add_prefix(Gtk.Image(icon_name="list-add-symbolic", pixel_size=24))
-            add_btn = Gtk.Button(label="Добавить", css_classes=["suggested-action", "pill"], valign=Gtk.Align.CENTER)
+            add_btn = Gtk.Button(label=tr["add"], css_classes=["suggested-action", "pill"], valign=Gtk.Align.CENTER)
 
             def do_add(*_, val=term):
                 try:
                     saved = [i for i in excluded.load() if i.casefold() != val]
                     saved.append(val)
                     excluded.store(saved)
-                    show_toast(f"Добавлено в исключения: {val}")
+                    show_toast(tr["toast_added"].format(val=val))
                     search_entry.set_text("")
                     render_exceptions()
                 except (OSError, ValueError):
-                    show_toast("Не удалось сохранить исключение")
+                    show_toast(tr["toast_add_err"])
 
             add_btn.connect("clicked", do_add)
             add_row.connect("activated", do_add)
@@ -750,7 +1078,7 @@ def build_window(app):
             if key in running_classes:
                 row.add_suffix(
                     Gtk.Label(
-                        label="Открыто",
+                        label=tr["running_badge"],
                         css_classes=["app-running-badge"],
                         valign=Gtk.Align.CENTER,
                     )
@@ -758,7 +1086,7 @@ def build_window(app):
             if locked:
                 lock_ico = Gtk.Image(
                     icon_name="changes-prevent-symbolic",
-                    tooltip_text="Защищено системным правилом (терминал или менеджер паролей)",
+                    tooltip_text=tr["locked_tip"],
                     valign=Gtk.Align.CENTER,
                 )
                 lock_ico.add_css_class("dim-label")
@@ -776,18 +1104,31 @@ def build_window(app):
                     if widget.get_active():
                         saved.append(val)
                     excluded.store(saved)
-                    exc_count_badge.set_text(f"Исключено: {len(saved)}")
+                    exc_count_badge.set_text(tr["exc_count"].format(n=len(saved)))
                     if val == "jetbrains-*":
                         GLib.idle_add(render_exceptions)
                 except (OSError, ValueError):
-                    show_toast(f"Не удалось сохранить {disp}")
+                    show_toast(tr["toast_save_err"].format(name=disp))
                     GLib.idle_add(render_exceptions)
 
             sw.connect("notify::active", on_toggle)
             row.add_suffix(sw)
             apps_listbox.append(row)
 
-    search_entry.connect("search-changed", render_exceptions)
+    search_timer = [0]
+
+    def on_search_changed(*_):
+        if search_timer[0]:
+            GLib.source_remove(search_timer[0])
+
+        def run_search():
+            search_timer[0] = 0
+            render_exceptions()
+            return False
+
+        search_timer[0] = GLib.timeout_add(100, run_search)
+
+    search_entry.connect("search-changed", on_search_changed)
 
     def on_tab_changed(_stack, _pspec):
         name = stack.get_visible_child_name()
@@ -799,14 +1140,18 @@ def build_window(app):
 
     stack.connect("notify::visible-child-name", on_tab_changed)
 
-    p_exc = stack.add_titled(exc_scroll, "exceptions", "Исключения")
+    p_exc = stack.add_titled(exc_scroll, "exceptions", tr["tab_exceptions"])
     p_exc.set_icon_name("application-x-executable-symbolic")
 
     # ═══════════════════════════════════════════════════════════════════════
-    # LIVE STATUS REFRESH
+    # LIVE STATUS REFRESH (NON-BLOCKING ASYNC SUBPROCESS)
     # ═══════════════════════════════════════════════════════════════════════
-    def refresh_status():
-        running = service_active()
+    status_in_flight = [False]
+    window_closed = [False]
+
+    def apply_status(running):
+        if window_closed[0]:
+            return
         paused = running and is_paused()
         syncing_state[0] = True
         master_switch.set_active(running)
@@ -819,26 +1164,60 @@ def build_window(app):
         if not running:
             hero_card.add_css_class("state-off")
             status_pill.add_css_class("state-off")
-            status_pill.set_text("● Выключен")
+            status_pill.set_text(tr["status_off"])
             pause_btn.set_sensitive(False)
-            pause_btn.set_label("Пауза")
+            pause_btn.set_label(tr["pause"])
         elif paused:
             hero_card.add_css_class("state-paused")
             status_pill.add_css_class("state-paused")
-            status_pill.set_text("● На паузе")
+            status_pill.set_text(tr["status_paused"])
             pause_btn.set_sensitive(True)
-            pause_btn.set_label("Возобновить")
+            pause_btn.set_label(tr["resume"])
         else:
             hero_card.add_css_class("state-on")
             status_pill.add_css_class("state-on")
-            status_pill.set_text("● Активен")
+            status_pill.set_text(tr["status_on"])
             pause_btn.set_sensitive(True)
-            pause_btn.set_label("Пауза")
+            pause_btn.set_label(tr["pause"])
+
+    def refresh_status():
+        if window_closed[0] or status_in_flight[0]:
+            return True
+        status_in_flight[0] = True
+        try:
+            proc = Gio.Subprocess.new(
+                ["systemctl", "--user", "is-active", "--quiet", UNIT],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+            )
+        except GLib.Error:
+            status_in_flight[0] = False
+            apply_status(False)
+            return True
+
+        def on_done(p, res):
+            status_in_flight[0] = False
+            try:
+                p.wait_finish(res)
+                running = p.get_successful()
+            except GLib.Error:
+                running = False
+            apply_status(running)
+
+        proc.wait_async(None, on_done)
         return True
 
     refresh_status()
     timer = GLib.timeout_add_seconds(3, refresh_status)
-    win.connect("close-request", lambda *_: (GLib.source_remove(timer), False)[1])
+
+    def on_close(*_):
+        window_closed[0] = True
+        GLib.source_remove(timer)
+        if search_timer[0]:
+            GLib.source_remove(search_timer[0])
+            search_timer[0] = 0
+        return False
+
+    win.connect("close-request", on_close)
     win.present()
 
 

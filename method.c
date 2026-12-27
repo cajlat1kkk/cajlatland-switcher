@@ -49,17 +49,19 @@ typedef struct {
     struct zwp_input_method_manager_v2 *im_mgr;
     struct zwp_input_method_v2 *im;
     struct zwp_virtual_keyboard_manager_v1 *vk_mgr;
-    struct zwp_virtual_keyboard_v1 *vk;
+    int keymap_fd;
+    uint32_t keymap_len;
     struct hyprland_lock_notifier_v1 *lock_mgr;
     struct hyprland_lock_notification_v1 *lock_notif;
 
     struct xkb_context *xkb_ctx;
     struct xkb_keymap *xkb_km;
     struct xkb_state *xkb_state;
-    uint32_t shift_bit, lock_bit, ctrl_bit;
+    uint32_t shift_bit, lock_bit;
+    uint32_t us_group, ru_group;
     GHashTable *char_map;
 
-    int cur_group; /* 0 = us, 1 = ru */
+    int cur_group; /* logical: 0 = us, 1 = ru */
     gboolean caps_lock;
     gboolean locked;
     gboolean stopped;
@@ -72,14 +74,17 @@ typedef struct {
     /* Cached window focus & live typing buffer (up to 4 tokens on current line). */
     Focus focus;
     gboolean focus_ok;
+    gboolean focus_stale;
+    char last_event_addr[40];
     GString *buf;
     char last_word[256];
+    int last_word_group;
     gint64 last_key_us;
     gint64 last_word_us;
 
     UndoState undo;
 
-    /* Expected synthetic virtual-keyboard echo queue. */
+    /* Expected synthetic virtual-keyboard press echo queue. */
     EchoEntry echo[ECHO_CAP];
     size_t echo_head, echo_tail;
     uint32_t vk_time;
@@ -91,6 +96,10 @@ typedef struct {
     char *pause_file;
     char *sock_path;
 } State;
+
+static uint32_t xkb_group_for(const State *s, int logical_group) {
+    return logical_group == 1 ? s->ru_group : s->us_group;
+}
 
 static void clear_typing(State *s, gboolean clear_undo) {
     g_string_truncate(s->buf, 0);
@@ -130,14 +139,54 @@ static gboolean echo_consume(State *s, uint32_t xkb_code) {
     return FALSE;
 }
 
+static void vk_flush(State *s) {
+    while (wl_display_flush(s->display) < 0) {
+        if (errno != EAGAIN)
+            break;
+        struct pollfd pfd = {wl_display_get_fd(s->display), POLLOUT, 0};
+        if (poll(&pfd, 1, 5) <= 0)
+            break;
+    }
+}
+
 /* --- XKB keymap & virtual keyboard synthesis --- */
 
 static gboolean setup_xkb_and_vk(State *s) {
     s->xkb_ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (!s->xkb_ctx)
         return FALSE;
+
+    XkbRules kr = {0};
+    s->us_group = 0;
+    s->ru_group = 1;
     struct xkb_rule_names names = {.layout = "us,ru"};
+    if (query_xkb_rules(&kr, &s->cur_group, &s->caps_lock) && kr.layout[0]) {
+        g_auto(GStrv) groups = g_strsplit(kr.layout, ",", -1);
+        int found_us = -1, found_ru = -1;
+        for (int i = 0; groups && groups[i]; i++) {
+            if (found_us < 0 && !strcmp(groups[i], "us"))
+                found_us = i;
+            if (found_ru < 0 && !strcmp(groups[i], "ru"))
+                found_ru = i;
+        }
+        if (found_us >= 0 && found_ru >= 0) {
+            s->us_group = (uint32_t)found_us;
+            s->ru_group = (uint32_t)found_ru;
+            names.rules = kr.rules[0] ? kr.rules : NULL;
+            names.model = kr.model[0] ? kr.model : NULL;
+            names.layout = kr.layout;
+            names.variant = kr.variant[0] ? kr.variant : NULL;
+            names.options = kr.options[0] ? kr.options : NULL;
+        }
+    }
+
     s->xkb_km = xkb_keymap_new_from_names(s->xkb_ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (!s->xkb_km) {
+        struct xkb_rule_names fallback = {.layout = "us,ru"};
+        s->us_group = 0;
+        s->ru_group = 1;
+        s->xkb_km = xkb_keymap_new_from_names(s->xkb_ctx, &fallback, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    }
     if (!s->xkb_km)
         return FALSE;
     s->xkb_state = xkb_state_new(s->xkb_km);
@@ -146,33 +195,32 @@ static gboolean setup_xkb_and_vk(State *s) {
 
     xkb_mod_index_t shift_i = xkb_keymap_mod_get_index(s->xkb_km, XKB_MOD_NAME_SHIFT);
     xkb_mod_index_t lock_i = xkb_keymap_mod_get_index(s->xkb_km, XKB_MOD_NAME_CAPS);
-    xkb_mod_index_t ctrl_i = xkb_keymap_mod_get_index(s->xkb_km, XKB_MOD_NAME_CTRL);
     s->shift_bit = shift_i != XKB_MOD_INVALID ? (1u << shift_i) : 1u;
     s->lock_bit = lock_i != XKB_MOD_INVALID ? (1u << lock_i) : 2u;
-    s->ctrl_bit = ctrl_i != XKB_MOD_INVALID ? (1u << ctrl_i) : 4u;
 
-    /* Build reverse table (gunichar, group) -> (evdev_keycode, shift). */
+    /* Build reverse table (gunichar, logical_group 0=us/1=ru) -> (evdev_keycode, shift, xkb_group). */
     s->char_map = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
     xkb_keycode_t min_kc = xkb_keymap_min_keycode(s->xkb_km);
     xkb_keycode_t max_kc = xkb_keymap_max_keycode(s->xkb_km);
-    for (uint32_t grp = 0; grp < 2; grp++) {
+    for (uint32_t logical = 0; logical < 2; logical++) {
+        uint32_t xkb_grp = logical == 1 ? s->ru_group : s->us_group;
         for (xkb_level_index_t lvl = 0; lvl < 2; lvl++) {
             for (xkb_keycode_t kc = min_kc; kc <= max_kc; kc++) {
                 if (kc < 9 || (kc >= 79 && kc <= 91))
                     continue; /* Skip non-evdev and numpad duplicates. */
                 const xkb_keysym_t *syms = NULL;
-                int n = xkb_keymap_key_get_syms_by_level(s->xkb_km, kc, grp, lvl, &syms);
+                int n = xkb_keymap_key_get_syms_by_level(s->xkb_km, kc, xkb_grp, lvl, &syms);
                 if (n != 1)
                     continue;
                 uint32_t ch = xkb_keysym_to_utf32(syms[0]);
                 if (ch == 0 || ch < 0x20 || ch > 0xFFFF)
                     continue;
-                gpointer key = GUINT_TO_POINTER((ch << 1) | grp);
+                gpointer key = GUINT_TO_POINTER((ch << 1) | logical);
                 if (!g_hash_table_contains(s->char_map, key)) {
                     CharKey *ck = g_new(CharKey, 1);
                     ck->evdev = (uint32_t)(kc - 8);
                     ck->shift = (lvl == 1);
-                    ck->group = grp;
+                    ck->group = xkb_grp;
                     g_hash_table_insert(s->char_map, key, ck);
                 }
             }
@@ -180,9 +228,6 @@ static gboolean setup_xkb_and_vk(State *s) {
     }
 
     if (!s->vk_mgr || !s->seat)
-        return FALSE;
-    s->vk = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(s->vk_mgr, s->seat);
-    if (!s->vk)
         return FALSE;
     char *km_str = xkb_keymap_get_as_string(s->xkb_km, XKB_KEYMAP_FORMAT_TEXT_V1);
     if (!km_str)
@@ -200,47 +245,43 @@ static gboolean setup_xkb_and_vk(State *s) {
         close(fd);
         return FALSE;
     }
-    zwp_virtual_keyboard_v1_keymap(s->vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)km_len);
-    close(fd);
-    zwp_virtual_keyboard_v1_modifiers(s->vk, 0, 0, 0, (uint32_t)s->cur_group);
-    wl_display_roundtrip(s->display);
+    s->keymap_fd = fd;
+    s->keymap_len = (uint32_t)km_len;
     return TRUE;
 }
 
-static void vk_tap(State *s, uint32_t evdev, uint32_t mods, uint32_t group) {
-    if (!s->vk)
+static void vk_tap(State *s, struct zwp_virtual_keyboard_v1 *vk, uint32_t evdev, uint32_t mods,
+                   uint32_t xkb_group) {
+    if (!vk)
         return;
-    zwp_virtual_keyboard_v1_modifiers(s->vk, mods, 0, 0, group);
+    zwp_virtual_keyboard_v1_modifiers(vk, mods, 0, 0, xkb_group);
     echo_push(s, evdev + 8);
-    zwp_virtual_keyboard_v1_key(s->vk, now_ms(s), evdev, 1);
-    wl_display_flush(s->display);
-    g_usleep(800);
-    zwp_virtual_keyboard_v1_key(s->vk, now_ms(s), evdev, 0);
-    wl_display_flush(s->display);
-    g_usleep(800);
+    zwp_virtual_keyboard_v1_key(vk, now_ms(s), evdev, 1);
+    zwp_virtual_keyboard_v1_key(vk, now_ms(s), evdev, 0);
+    vk_flush(s);
+    g_usleep(220);
 }
 
-static void vk_backspaces(State *s, int count) {
-    if (!s->vk || count <= 0)
+static void vk_backspaces(State *s, struct zwp_virtual_keyboard_v1 *vk, int count) {
+    if (!vk || count <= 0)
         return;
-    zwp_virtual_keyboard_v1_modifiers(s->vk, 0, 0, 0, 0);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, s->us_group);
     for (int i = 0; i < count; i++) {
         echo_push(s, KEY_BACKSPACE + 8);
-        zwp_virtual_keyboard_v1_key(s->vk, now_ms(s), KEY_BACKSPACE, 1);
-        wl_display_flush(s->display);
-        g_usleep(700);
-        zwp_virtual_keyboard_v1_key(s->vk, now_ms(s), KEY_BACKSPACE, 0);
-        wl_display_flush(s->display);
-        g_usleep(700);
+        zwp_virtual_keyboard_v1_key(vk, now_ms(s), KEY_BACKSPACE, 1);
+        zwp_virtual_keyboard_v1_key(vk, now_ms(s), KEY_BACKSPACE, 0);
+        vk_flush(s);
+        g_usleep(180);
     }
 }
 
-static const CharKey *lookup_char(State *s, gunichar ch, uint32_t pref_group) {
+static const CharKey *lookup_char(State *s, gunichar ch, uint32_t pref_logical) {
     if (ch > 0xFFFF)
         return NULL;
-    const CharKey *ck = g_hash_table_lookup(s->char_map, GUINT_TO_POINTER((ch << 1) | pref_group));
+    const CharKey *ck =
+        g_hash_table_lookup(s->char_map, GUINT_TO_POINTER((ch << 1) | pref_logical));
     if (!ck)
-        ck = g_hash_table_lookup(s->char_map, GUINT_TO_POINTER((ch << 1) | (1u - pref_group)));
+        ck = g_hash_table_lookup(s->char_map, GUINT_TO_POINTER((ch << 1) | (1u - pref_logical)));
     return ck;
 }
 
@@ -255,115 +296,59 @@ static gboolean can_type_utf8(State *s, const char *utf8) {
     return TRUE;
 }
 
-static void vk_type_utf8(State *s, const char *utf8, uint32_t pref_group) {
-    if (!s->vk || !utf8)
+static void vk_type_utf8(State *s, struct zwp_virtual_keyboard_v1 *vk, const char *utf8,
+                         uint32_t pref_logical) {
+    if (!vk || !utf8)
         return;
+    uint32_t pref_xkb = xkb_group_for(s, (int)pref_logical);
     for (const char *p = utf8; *p; p = g_utf8_next_char(p)) {
         gunichar ch = g_utf8_get_char(p);
         if (ch == ' ') {
-            vk_tap(s, KEY_SPACE, 0, pref_group);
+            vk_tap(s, vk, KEY_SPACE, 0, pref_xkb);
             continue;
         }
         if (ch == '\t') {
-            vk_tap(s, KEY_TAB, 0, pref_group);
+            vk_tap(s, vk, KEY_TAB, 0, pref_xkb);
             continue;
         }
         if (ch == '\n') {
-            vk_tap(s, KEY_ENTER, 0, pref_group);
+            vk_tap(s, vk, KEY_ENTER, 0, pref_xkb);
             continue;
         }
-        const CharKey *ck = lookup_char(s, ch, pref_group);
+        const CharKey *ck = lookup_char(s, ch, pref_logical);
         if (!ck)
             continue;
-        vk_tap(s, ck->evdev, ck->shift ? s->shift_bit : 0, ck->group);
+        vk_tap(s, vk, ck->evdev, ck->shift ? s->shift_bit : 0, ck->group);
     }
-    zwp_virtual_keyboard_v1_modifiers(s->vk, 0, 0, 0, pref_group);
-    wl_display_flush(s->display);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, pref_xkb);
+    vk_flush(s);
 }
 
-static void vk_replace(State *s, int del_chars, const char *replacement, uint32_t pref_group) {
+static void vk_replace(State *s, int del_chars, const char *replacement, uint32_t pref_logical) {
+    if (!s->vk_mgr || !s->seat || s->keymap_fd < 0)
+        return;
     /* Brief yield so the focused app finishes consuming the triggering key. */
-    g_usleep(3500);
-    vk_backspaces(s, del_chars);
-    vk_type_utf8(s, replacement, pref_group);
+    g_usleep(900);
+    struct zwp_virtual_keyboard_v1 *vk =
+        zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(s->vk_mgr, s->seat);
+    if (!vk)
+        return;
+    lseek(s->keymap_fd, 0, SEEK_SET);
+    zwp_virtual_keyboard_v1_keymap(vk, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, s->keymap_fd,
+                                   s->keymap_len);
+    vk_backspaces(s, vk, del_chars);
+    vk_type_utf8(s, vk, replacement, pref_logical);
+    zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, xkb_group_for(s, (int)pref_logical));
+    wl_display_roundtrip(s->display);
+    zwp_virtual_keyboard_v1_destroy(vk);
+    wl_display_roundtrip(s->display);
 }
 
-static void set_layout_group(State *s, const char *group_name) {
+static void set_layout_group(State *s, const char *group_name, gboolean force) {
     if (!group_name || !*group_name)
         return;
-    keyboard_group(group_name);
-    s->cur_group = !strcmp(group_name, "ru") ? 1 : 0;
-}
-
-/* --- Clipboard fallback for explicit double-Shift on highlighted text --- */
-
-static char *read_clipboard(void) {
-    char *out = NULL;
-    int status = 0;
-    const char *argv[] = {"wl-paste", "--no-newline", NULL};
-    if (g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL,
-                     NULL, NULL, &out, NULL, &status, NULL) &&
-        status == 0 && out) {
-        return out;
-    }
-    g_free(out);
-    return NULL;
-}
-
-static void write_clipboard(const char *text) {
-    if (!text)
-        return;
-    int in_fd = -1;
-    const char *argv[] = {"wl-copy", NULL};
-    if (!g_spawn_async_with_pipes(NULL, (char **)argv, NULL,
-                                  G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                                      G_SPAWN_STDERR_TO_DEV_NULL,
-                                  NULL, NULL, NULL, &in_fd, NULL, NULL, NULL))
-        return;
-    size_t len = strlen(text);
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(in_fd, text + off, len - off);
-        if (n <= 0)
-            break;
-        off += (size_t)n;
-    }
-    close(in_fd);
-}
-
-static gboolean convert_selection_via_clipboard(State *s) {
-    g_autofree char *prev = read_clipboard();
-    /* Ask focused app to copy current selection with Ctrl+C. */
-    vk_tap(s, KEY_C, s->ctrl_bit, 0);
-    zwp_virtual_keyboard_v1_modifiers(s->vk, 0, 0, 0, (uint32_t)s->cur_group);
-    wl_display_flush(s->display);
-    g_usleep(45000);
-
-    g_autofree char *sel = read_clipboard();
-    if (!sel || !*sel || strlen(sel) > 2000 || (prev && !strcmp(sel, prev)))
-        return FALSE;
-
-    char out[8004];
-    if (!cs_convert(sel, !text_group(sel) && previous_russian(), out, sizeof out) ||
-        strlen(out) > 4000) {
-        return FALSE;
-    }
-
-    write_clipboard(out);
-    g_usleep(20000);
-    vk_tap(s, KEY_V, s->ctrl_bit, 0);
-    zwp_virtual_keyboard_v1_modifiers(s->vk, 0, 0, 0, (uint32_t)s->cur_group);
-    wl_display_flush(s->display);
-
-    const char *group = text_group(out);
-    if (group)
-        set_layout_group(s, group);
-
-    if (prev && *prev) {
-        g_usleep(100000);
-        write_clipboard(prev);
-    }
-    return TRUE;
+    int grp = force ? keyboard_group_force(group_name) : keyboard_group_sync(group_name);
+    s->cur_group = grp >= 0 ? grp : (!strcmp(group_name, "ru") ? 1 : 0);
 }
 
 /* --- Undo & typing buffer management --- */
@@ -379,8 +364,11 @@ static gboolean perform_undo(State *s, gboolean restore_delim, int already_erase
         s->undo.active = FALSE;
         return FALSE;
     }
+    s->focus_ok = TRUE;
+    s->focus_stale = FALSE;
     gboolean has_delim = !s->undo.delim_erased && s->undo.delim == ' ';
-    int total_del = (int)g_utf8_strlen(s->undo.repl, -1) + (has_delim ? 1 : 0) - already_erased_chars;
+    int total_del =
+        (int)g_utf8_strlen(s->undo.repl, -1) + (has_delim ? 1 : 0) - already_erased_chars;
     if (total_del < 0)
         total_del = 0;
     g_autofree char *insert = (restore_delim && has_delim)
@@ -395,8 +383,9 @@ static gboolean perform_undo(State *s, gboolean restore_delim, int already_erase
             orig_grp = !strcmp(g, "ru") ? 1u : 0u;
     }
     vk_replace(s, total_del, insert, orig_grp);
-    if (s->undo.orig_group[0])
-        set_layout_group(s, s->undo.orig_group);
+    const char *restore_grp =
+        s->undo.orig_group[0] ? s->undo.orig_group : (s->cur_group == 1 ? "ru" : "us");
+    set_layout_group(s, restore_grp, TRUE);
     record_undo_rejection(s->undo.orig);
     s->undo.active = FALSE;
     clear_typing(s, FALSE);
@@ -449,6 +438,7 @@ static void update_last_word(State *s, gboolean with_space) {
     } else {
         s->last_word[wlen] = '\0';
     }
+    s->last_word_group = s->cur_group;
     s->last_word_us = g_get_monotonic_time();
 }
 
@@ -468,6 +458,13 @@ static gboolean is_nav_or_submit_xkb(uint32_t xkb) {
            xkb == 110 || xkb == 115 || /* Home / End */
            xkb == 112 || xkb == 117 || /* Page_Up / Page_Down */
            xkb == 118 || xkb == 119;   /* Insert / Delete */
+}
+
+static void ensure_focus(State *s) {
+    if (s->focus_stale || !s->focus_ok) {
+        s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+        s->focus_stale = FALSE;
+    }
 }
 
 static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mods) {
@@ -493,8 +490,7 @@ static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mod
         return;
     }
 
-    if (!s->focus_ok)
-        s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+    ensure_focus(s);
     if (!s->focus_ok) {
         clear_typing(s, TRUE);
         return;
@@ -554,6 +550,7 @@ static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mod
         }
         /* Re-verify focused window right before evaluating/injecting. */
         s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+        s->focus_stale = FALSE;
         if (!s->focus_ok || s->locked || s->im_private) {
             clear_typing(s, TRUE);
             return;
@@ -572,14 +569,16 @@ static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mod
                 source_group = !strcmp(target_group, "ru") ? "us" : "ru";
             gboolean switched = opts.layout && (kind & 1u) && target_group &&
                                 g_strcmp0(target_group, source_group);
-            uint32_t pref_group = (uint32_t)s->cur_group;
+            uint32_t pref_logical = (uint32_t)s->cur_group;
             if (target_group)
-                pref_group = !strcmp(target_group, "ru") ? 1u : 0u;
+                pref_logical = !strcmp(target_group, "ru") ? 1u : 0u;
 
             g_autofree char *insert = g_strdup_printf("%s ", out);
-            vk_replace(s, orig_chars + 1, insert, pref_group);
+            vk_replace(s, orig_chars + 1, insert, pref_logical);
             if (switched)
-                set_layout_group(s, target_group);
+                set_layout_group(s, target_group, TRUE);
+            else if (s->cur_group == 1)
+                set_layout_group(s, "ru", TRUE);
 
             s->undo.active = TRUE;
             g_strlcpy(s->undo.orig, orig_slice, sizeof s->undo.orig);
@@ -605,7 +604,8 @@ static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mod
     s->undo.active = FALSE;
     uint32_t depressed = (mods & MOD_SHIFT) ? s->shift_bit : 0u;
     uint32_t locked = s->caps_lock ? s->lock_bit : 0u;
-    xkb_state_update_mask(s->xkb_state, depressed, 0, locked, 0, 0, (xkb_layout_index_t)s->cur_group);
+    xkb_state_update_mask(s->xkb_state, depressed, 0, locked, 0, 0,
+                          xkb_group_for(s, s->cur_group));
     char utf8[16];
     int n = xkb_state_key_get_utf8(s->xkb_state, xkb_code, utf8, sizeof utf8);
     if (n <= 0 || (unsigned char)utf8[0] < 0x20)
@@ -619,20 +619,23 @@ static void handle_key(State *s, uint32_t xkb_code, uint32_t state, uint32_t mod
 
 /* --- Shift gestures (single Shift, double Shift, chord pause) --- */
 
+static void toggle_layout_now(State *s) {
+    int grp = keyboard_group_sync(NULL);
+    if (grp >= 0)
+        s->cur_group = grp;
+}
+
 static void handle_gesture(State *s, char kind) {
     Settings opts = settings();
-    if (!opts.enabled)
+    if (!opts.enabled || s->locked)
         return;
-    if (kind == 's' || kind == 'p') {
-        Focus permitted;
-        if (!current_focus(&permitted, FALSE, TRUE))
-            return;
-        if (kind == 's') {
-            if (opts.single) {
-                keyboard_group(NULL);
-                query_keyboard_state(&s->cur_group, &s->caps_lock);
-            }
-        } else if (opts.chord) {
+    if (kind == 's') {
+        if (opts.single)
+            toggle_layout_now(s);
+        return;
+    }
+    if (kind == 'p') {
+        if (opts.chord) {
             if (g_file_test(s->pause_file, G_FILE_TEST_EXISTS))
                 g_unlink(s->pause_file);
             else
@@ -640,31 +643,31 @@ static void handle_gesture(State *s, char kind) {
         }
         return;
     }
-    if (kind != 'd' || !opts.twice || s->locked || s->im_private)
-        return;
-    s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
-    if (!s->focus_ok)
+    if (kind != 'd' || !opts.twice)
         return;
 
+    s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+    s->focus_stale = FALSE;
+
     /* 1. Exact Undo if right after an auto-replacement. */
-    if (!s->im_selected && undo_valid(s, 5 * G_USEC_PER_SEC)) {
+    if (s->focus_ok && !s->im_selected && !s->im_private && undo_valid(s, 5 * G_USEC_PER_SEC)) {
         perform_undo(s, TRUE, 0);
         return;
     }
     s->undo.active = FALSE;
 
     /* 2. Active selection reported directly by Wayland text-input. */
-    if (s->im_active && s->im_selected && s->im_selection[0]) {
+    if (s->focus_ok && !s->im_private && s->im_active && s->im_selected && s->im_selection[0]) {
         char out[8004];
-        if (cs_convert(s->im_selection, !text_group(s->im_selection) && previous_russian(), out,
+        if (cs_convert(s->im_selection, !text_group(s->im_selection) && (s->cur_group == 1), out,
                        sizeof out) &&
             strlen(out) <= 4000) {
             zwp_input_method_v2_commit_string(s->im, out);
             zwp_input_method_v2_commit(s->im, s->im_serial);
-            wl_display_flush(s->display);
+            vk_flush(s);
             const char *group = text_group(out);
             if (group)
-                set_layout_group(s, group);
+                set_layout_group(s, group, FALSE);
             s->im_selection[0] = '\0';
             s->im_selected = FALSE;
             clear_typing(s, FALSE);
@@ -674,27 +677,30 @@ static void handle_gesture(State *s, char kind) {
 
     /* 3. Convert the last typed word from our universal key buffer. */
     gint64 now = g_get_monotonic_time();
-    if (s->last_word[0] && (now - s->last_word_us) <= 15 * G_USEC_PER_SEC) {
+    if (s->focus_ok && !s->im_private && s->last_word[0] &&
+        (now - s->last_word_us) <= 10 * G_USEC_PER_SEC) {
         char out[512];
-        if (cs_convert(s->last_word, !text_group(s->last_word) && previous_russian(), out,
+        if (cs_convert(s->last_word, !text_group(s->last_word) && (s->last_word_group == 1), out,
                        sizeof out) &&
             can_type_utf8(s, out)) {
             int del_chars = (int)g_utf8_strlen(s->last_word, -1);
             const char *group = text_group(out);
-            uint32_t pref_group = group ? (!strcmp(group, "ru") ? 1u : 0u) : (uint32_t)s->cur_group;
-            vk_replace(s, del_chars, out, pref_group);
-            if (group)
-                set_layout_group(s, group);
+            uint32_t pref_logical =
+                group ? (!strcmp(group, "ru") ? 1u : 0u) : (uint32_t)s->cur_group;
+            vk_replace(s, del_chars, out, pref_logical);
+            const char *final_grp = group ? group : (s->cur_group == 1 ? "ru" : "us");
+            set_layout_group(s, final_grp, TRUE);
             g_strlcpy(s->last_word, out, sizeof s->last_word);
+            s->last_word_group = (int)pref_logical;
             s->last_word_us = g_get_monotonic_time();
             g_string_truncate(s->buf, 0);
             return;
         }
     }
 
-    /* 4. Fallback for mouse-highlighted text in Firefox / Electron / XWayland / etc. */
-    convert_selection_via_clipboard(s);
-    clear_typing(s, FALSE);
+    /* 4. No recent word/undo/selection: treat rapid 2nd Shift tap as a layout toggle. */
+    if (opts.single)
+        toggle_layout_now(s);
 }
 
 static void handle_datagram(State *s, const char *msg) {
@@ -709,21 +715,36 @@ static void handle_datagram(State *s, const char *msg) {
         s->im_private = FALSE;
         s->im_selected = FALSE;
         s->im_selection[0] = '\0';
-        s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+        s->focus_stale = TRUE;
     } else if (msg[0] == 's' || msg[0] == 'd' || msg[0] == 'p') {
         handle_gesture(s, msg[0]);
     }
 }
 
-/* --- Hyprland .socket2.sock real-time layout & window events --- */
+/* --- Hyprland .socket2.sock real-time layout & window events (zero-IPC) --- */
 
 static void handle_hypr_line(State *s, const char *line) {
     if (g_str_has_prefix(line, "activelayout>>")) {
-        query_keyboard_state(&s->cur_group, &s->caps_lock);
+        const char *body = line + strlen("activelayout>>");
+        const char *comma = strchr(body, ',');
+        if (!comma)
+            return;
+        if (g_str_has_prefix(body, "hl-virtual-keyboard") || g_str_has_prefix(body, "video-bus") ||
+            g_str_has_prefix(body, "power-button") || g_str_has_prefix(body, "sleep-button"))
+            return;
+        const char *keymap = comma + 1;
+        gboolean is_ru = strstr(keymap, "Russian") != NULL || strstr(keymap, "russian") != NULL ||
+                         !g_ascii_strncasecmp(keymap, "ru", 2);
+        s->cur_group = is_ru ? 1 : 0;
     } else if (g_str_has_prefix(line, "activewindowv2>>")) {
+        const char *addr = line + strlen("activewindowv2>>");
+        if (strcmp(addr, s->last_event_addr) == 0)
+            return;
+        g_strlcpy(s->last_event_addr, addr, sizeof s->last_event_addr);
         clear_typing(s, TRUE);
         s->im_private = FALSE;
         s->focus_ok = current_focus(&s->focus, FALSE, FALSE);
+        s->focus_stale = FALSE;
     }
 }
 
@@ -831,6 +852,7 @@ int main(int argc, char **argv) {
     s.buf = g_string_sized_new(256);
     s.hypr_buf = g_string_sized_new(512);
     s.hypr_fd = -1;
+    s.keymap_fd = -1;
 
     s.display = wl_display_connect(NULL);
     if (!s.display)
@@ -841,7 +863,6 @@ int main(int argc, char **argv) {
     if (wl_display_roundtrip(s.display) < 0 || !s.seat || !s.vk_mgr)
         return 1;
 
-    query_keyboard_state(&s.cur_group, &s.caps_lock);
     s.focus_ok = current_focus(&s.focus, FALSE, FALSE);
 
     if (!setup_xkb_and_vk(&s))
@@ -940,8 +961,8 @@ int main(int argc, char **argv) {
     close(sig_fd);
     if (s.hypr_fd >= 0)
         close(s.hypr_fd);
-    if (s.vk)
-        zwp_virtual_keyboard_v1_destroy(s.vk);
+    if (s.keymap_fd >= 0)
+        close(s.keymap_fd);
     if (s.lock_notif)
         hyprland_lock_notification_v1_destroy(s.lock_notif);
     if (s.im)

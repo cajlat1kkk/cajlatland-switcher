@@ -21,15 +21,38 @@ static gboolean option(GKeyFile *key, const char *name) {
            g_key_file_get_boolean(key, "Switcher", name, NULL);
 }
 Settings settings(void) {
+    static gboolean have_cache = FALSE;
+    static Settings cached = {0};
+    static time_t cached_sec = 0;
+    static long cached_nsec = 0;
+    static off_t cached_size = -1;
+
     g_autofree char *path = config_path("switcher.ini");
-    g_autoptr(GKeyFile) key = g_key_file_new();
-    if (!g_key_file_load_from_file(key, path, G_KEY_FILE_NONE, NULL))
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        have_cache = FALSE;
+        cached_size = -1;
         return (Settings){0};
+    }
+    if (!have_cache || st.st_mtim.tv_sec != cached_sec || st.st_mtim.tv_nsec != cached_nsec ||
+        st.st_size != cached_size) {
+        g_autoptr(GKeyFile) key = g_key_file_new();
+        if (!g_key_file_load_from_file(key, path, G_KEY_FILE_NONE, NULL)) {
+            have_cache = FALSE;
+            return (Settings){0};
+        }
+        cached = (Settings){option(key, "enabled"), option(key, "layout"), option(key, "typos"),
+                            option(key, "single"),  option(key, "double"), option(key, "chord")};
+        cached_sec = st.st_mtim.tv_sec;
+        cached_nsec = st.st_mtim.tv_nsec;
+        cached_size = st.st_size;
+        have_cache = TRUE;
+    }
+    Settings res = cached;
     g_autofree char *pause = pause_path();
-    return (Settings){
-        option(key, "enabled"), option(key, "layout") && !g_file_test(pause, G_FILE_TEST_EXISTS),
-        option(key, "typos"),   option(key, "single"),
-        option(key, "double"),  option(key, "chord")};
+    if (res.layout && g_file_test(pause, G_FILE_TEST_EXISTS))
+        res.layout = FALSE;
+    return res;
 }
 
 /* Hyprland's IPC closes the stream after one response. Bound both wait time
@@ -83,17 +106,46 @@ static gboolean listed(const char *id, json_object *items) {
     return FALSE;
 }
 static gboolean blocked(const char *id, const char *initial) {
+    static json_object *cached_root = NULL;
+    static gboolean cached_exists = FALSE;
+    static gboolean cached_defaults = TRUE;
+    static time_t cached_sec = 0;
+    static long cached_nsec = 0;
+    static off_t cached_size = -1;
+
     g_autofree char *path = config_path("excluded-apps.json");
-    gboolean defaults = TRUE, result = FALSE;
-    if (g_file_test(path, G_FILE_TEST_EXISTS)) {
-        json_object *root = json_object_from_file(path);
-        defaults = json_object_is_type(root, json_type_array);
-        json_object *rules = defaults ? root : json_object_object_get(root, "applications");
+    struct stat st;
+    gboolean exists = (stat(path, &st) == 0);
+    if (!exists) {
+        if (cached_root) {
+            json_object_put(cached_root);
+            cached_root = NULL;
+        }
+        cached_exists = FALSE;
+        cached_defaults = TRUE;
+        cached_size = -1;
+    } else if (!cached_exists || st.st_mtim.tv_sec != cached_sec ||
+               st.st_mtim.tv_nsec != cached_nsec || st.st_size != cached_size) {
+        if (cached_root) {
+            json_object_put(cached_root);
+            cached_root = NULL;
+        }
+        cached_root = json_object_from_file(path);
+        cached_defaults = json_object_is_type(cached_root, json_type_array);
+        cached_exists = TRUE;
+        cached_sec = st.st_mtim.tv_sec;
+        cached_nsec = st.st_mtim.tv_nsec;
+        cached_size = st.st_size;
+    }
+
+    gboolean result = FALSE;
+    if (cached_exists) {
+        json_object *rules =
+            cached_defaults ? cached_root : json_object_object_get(cached_root, "applications");
         result = !json_object_is_type(rules, json_type_array) || listed(id, rules) ||
                  listed(initial, rules);
-        json_object_put(root);
     }
-    if (defaults) {
+    if (cached_defaults) {
         const char *ids[] = {id, initial, NULL};
         for (int i = 0; ids[i]; i++)
             if (!strcmp(ids[i], "code") || !strcmp(ids[i], "code-insiders") ||
@@ -139,7 +191,41 @@ gboolean same_focus(const Focus *expected, gboolean native_only) {
     Focus now = {0};
     return current_focus(&now, native_only, FALSE) && !strcmp(now.address, expected->address);
 }
-static gboolean change_group(const char *requested, gboolean previous) {
+static gboolean is_physical_keyboard(const char *name) {
+    if (!name || !*name)
+        return FALSE;
+    if (g_str_has_prefix(name, "hl-virtual-keyboard") || g_str_has_prefix(name, "video-bus") ||
+        g_str_has_prefix(name, "power-button") || g_str_has_prefix(name, "sleep-button"))
+        return FALSE;
+    return TRUE;
+}
+static gboolean is_real_keyboard(const char *name, gboolean is_main) {
+    (void)is_main;
+    return is_physical_keyboard(name);
+}
+static json_object *pick_primary_keyboard(json_object *items) {
+    size_t count = json_object_array_length(items);
+    json_object *phys_fallback = NULL;
+    json_object *main_fallback = NULL;
+    for (size_t i = 0; i < count; i++) {
+        json_object *kb = json_object_array_get_idx(items, i);
+        const char *name = field(kb, "name");
+        gboolean is_main = json_object_get_boolean(json_object_object_get(kb, "main"));
+        if (is_physical_keyboard(name)) {
+            if (is_main)
+                return kb;
+            if (!phys_fallback)
+                phys_fallback = kb;
+        } else if (is_main && !main_fallback) {
+            main_fallback = kb;
+        }
+    }
+    return phys_fallback ? phys_fallback : main_fallback;
+}
+static gboolean change_group(const char *requested, gboolean previous, gboolean force,
+                             int *new_group_out) {
+    if (new_group_out)
+        *new_group_out = -1;
     json_object *devices = query("j/devices");
     json_object *items = json_object_object_get(devices, "keyboards");
     gboolean was_ru = FALSE;
@@ -147,83 +233,82 @@ static gboolean change_group(const char *requested, gboolean previous) {
     if (!json_object_is_type(items, json_type_array))
         goto done;
     size_t count = json_object_array_length(items);
-    json_object *main = NULL;
-    for (size_t i = 0; i < count; i++) {
-        json_object *kb = json_object_array_get_idx(items, i);
-        if (json_object_get_boolean(json_object_object_get(kb, "main"))) {
-            main = kb;
-            break;
-        }
-    }
+    json_object *main = pick_primary_keyboard(items);
     if (!main)
         goto done;
     groups = g_strsplit(field(main, "layout"), ",", -1);
     guint n = g_strv_length(groups);
     if (n < 2)
         goto done;
-    guint index = json_object_get_int(json_object_object_get(main, "active_layout_index"));
+    guint index = (guint)json_object_get_int(json_object_object_get(main, "active_layout_index"));
     was_ru = !strcmp(groups[(index + n - 1) % n], "ru");
     if (previous)
         goto done;
     const char *target = requested ? requested : groups[(index + 1) % n];
-    gboolean same = TRUE, needs = FALSE;
-    guint target_idx = 0;
+    if (new_group_out)
+        *new_group_out = !strcmp(target, "ru") ? 1 : 0;
     for (size_t i = 0; i < count; i++) {
         json_object *kb = json_object_array_get_idx(items, i);
-        if (strcmp(field(kb, "layout"), field(main, "layout")))
-            same = FALSE;
-        g_auto(GStrv) local = g_strsplit(field(kb, "layout"), ",", -1);
-        guint pos;
-        if (!g_strv_contains((const gchar *const *)local, target))
+        const char *name = field(kb, "name");
+        gboolean is_main = json_object_get_boolean(json_object_object_get(kb, "main"));
+        if (!is_real_keyboard(name, is_main))
             continue;
-        for (pos = 0; strcmp(local[pos], target); pos++) {
-        }
-        target_idx = pos;
-        if ((guint)json_object_get_int(json_object_object_get(kb, "active_layout_index")) != pos)
-            needs = TRUE;
-    }
-    if (same && needs) {
-        g_autofree char *cmd = g_strdup_printf("/switchxkblayout all %u", target_idx);
-        g_free(request(cmd));
-    } else if (needs) {
-        for (size_t i = 0; i < count; i++) {
-            json_object *kb = json_object_array_get_idx(items, i);
-            g_auto(GStrv) local = g_strsplit(field(kb, "layout"), ",", -1);
-            for (guint j = 0; local[j]; j++)
-                if (!strcmp(local[j], target) && (guint)json_object_get_int(json_object_object_get(
-                                                     kb, "active_layout_index")) != j) {
-                    g_autofree char *cmd =
-                        g_strdup_printf("/switchxkblayout %s %u", field(kb, "name"), j);
+        g_auto(GStrv) local = g_strsplit(field(kb, "layout"), ",", -1);
+        guint n_local = g_strv_length(local);
+        guint cur_idx =
+            (guint)json_object_get_int(json_object_object_get(kb, "active_layout_index"));
+        for (guint j = 0; j < n_local; j++) {
+            if (!strcmp(local[j], target)) {
+                if (cur_idx != j) {
+                    g_autofree char *cmd = g_strdup_printf("/switchxkblayout %s %u", name, j);
                     g_free(request(cmd));
+                } else if (force && n_local >= 2) {
+                    guint other = (j + 1) % n_local;
+                    g_autofree char *cmd1 = g_strdup_printf("/switchxkblayout %s %u", name, other);
+                    g_autofree char *cmd2 = g_strdup_printf("/switchxkblayout %s %u", name, j);
+                    g_free(request(cmd1));
+                    g_free(request(cmd2));
                 }
+                break;
+            }
         }
     }
 done:
     json_object_put(devices);
     return was_ru;
 }
-void keyboard_group(const char *target) { change_group(target, FALSE); }
-gboolean previous_russian(void) { return change_group(NULL, TRUE); }
-gboolean query_keyboard_state(int *layout_idx, gboolean *caps_lock) {
+int keyboard_group_sync(const char *target) {
+    int grp = -1;
+    change_group(target, FALSE, FALSE, &grp);
+    return grp;
+}
+int keyboard_group_force(const char *target) {
+    int grp = -1;
+    change_group(target, FALSE, TRUE, &grp);
+    return grp;
+}
+void keyboard_group(const char *target) { (void)keyboard_group_sync(target); }
+gboolean previous_russian(void) { return change_group(NULL, TRUE, FALSE, NULL); }
+gboolean query_xkb_rules(XkbRules *out, int *layout_idx, gboolean *caps_lock) {
     json_object *devices = query("j/devices");
     if (!devices)
         return FALSE;
     json_object *items = json_object_object_get(devices, "keyboards");
     gboolean ok = FALSE;
     if (json_object_is_type(items, json_type_array)) {
-        size_t count = json_object_array_length(items);
-        json_object *main = NULL;
-        for (size_t i = 0; i < count; i++) {
-            json_object *kb = json_object_array_get_idx(items, i);
-            if (json_object_get_boolean(json_object_object_get(kb, "main"))) {
-                main = kb;
-                break;
-            }
-        }
+        json_object *main = pick_primary_keyboard(items);
         if (main) {
+            if (out) {
+                g_strlcpy(out->rules, field(main, "rules"), sizeof out->rules);
+                g_strlcpy(out->model, field(main, "model"), sizeof out->model);
+                g_strlcpy(out->layout, field(main, "layout"), sizeof out->layout);
+                g_strlcpy(out->variant, field(main, "variant"), sizeof out->variant);
+                g_strlcpy(out->options, field(main, "options"), sizeof out->options);
+            }
             g_auto(GStrv) groups = g_strsplit(field(main, "layout"), ",", -1);
             guint n = g_strv_length(groups);
-            guint idx = (guint)json_object_get_int(json_object_object_get(main, "active_layout_index"));
+            guint idx =
+                (guint)json_object_get_int(json_object_object_get(main, "active_layout_index"));
             if (layout_idx) {
                 if (idx < n && !strcmp(groups[idx], "ru"))
                     *layout_idx = 1;
@@ -237,6 +322,9 @@ gboolean query_keyboard_state(int *layout_idx, gboolean *caps_lock) {
     }
     json_object_put(devices);
     return ok;
+}
+gboolean query_keyboard_state(int *layout_idx, gboolean *caps_lock) {
+    return query_xkb_rules(NULL, layout_idx, caps_lock);
 }
 int connect_hypr_events(void) {
     const char *instance = g_getenv("HYPRLAND_INSTANCE_SIGNATURE");

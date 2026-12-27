@@ -470,3 +470,37 @@ fn c_abi_correct_phrase_works() {
         assert_eq!(out6, "in the world");
     }
 }
+
+#[test]
+fn utf8_boundary_prefixes_never_panic() {
+    let e = Engine::new(Options::default());
+    let samples = [
+        "Пло[j",
+        "'как",
+        ",привет",
+        "!привет",
+        "(кто",
+        "-почему",
+        "«привет»",
+        "—привет",
+        "😀привет",
+    ];
+    let mut buf = [0u8; 256];
+    for s in samples {
+        let _ = e.correct(s);
+        let _ = e.correct_phrase(s, Options::default());
+        let cstr = CString::new(s).unwrap();
+        let mut rb = 0usize;
+        let mut kind = 0u32;
+        unsafe {
+            let _ = cs_correct_phrase(
+                cstr.as_ptr(),
+                3,
+                &mut rb,
+                &mut kind,
+                buf.as_mut_ptr(),
+                buf.len(),
+            );
+        }
+    }
+}
