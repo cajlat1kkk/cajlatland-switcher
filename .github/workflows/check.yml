@@ -5,5 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Hunspell dictionaries
+        run: sudo apt-get update && sudo apt-get install -y hunspell-ru hunspell-en-us hunspell-fr hunspell-de-de hunspell-es
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cargo build --locked --release
